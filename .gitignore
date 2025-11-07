@@ -7,6 +7,7 @@
 *.zip
 *_uuid.mat
 ~$*.*
+*.pptx
 
 .git
 test

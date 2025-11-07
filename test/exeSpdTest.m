@@ -4,21 +4,25 @@ clc
 
 % Test arduino communication speed
 % 115200   230400 460800
-s=fastSerialPort;
-s.BaudRate=1000000;
+s=FastSerialPort;
+s.BaudRate=115200;
 s.DataBits=8;
 s.ReadTimeout=500;
 s.DtrEnable=true; % Force arduino recet
-s.PortName="COM5";
-s.Open()
+s.RtsEnable=true; % Force arduino recet
+s.PortName="COM8";
+% s.Open();
+% s.Close()
+s.Open();
 s.BreakState=false;
-while s.BytesToRead<13
-end
+s.WaitForDataIn(13);
 % Read welcome message
-[data,nbRead]=s.ReadByteArray(13);
-if nbRead~=13
-    error('Not enought bytes');
-end
+data=s.ReadTo('Arduino');
+s.WaitForDataIn(6);
+
+[data,nbRead]=s.ReadByteArray(6);
+data=['Arduino' data];
+
 fprintf('Message : %s\n',data)
 
 pause(2)
@@ -36,9 +40,8 @@ for i=1:Niter
         data=randi(255,1,packetSize);
         
 %         s.write(typecast(data,'uint8'),'uint8');
-        s.WriteByteArray(data,0,packetSize);
-        while s.BytesToRead<packetSize
-        end
+        s.WriteArray(data,0,packetSize);
+        s.WaitForDataIn(packetSize);
         data2=s.ReadByteArray(packetSize,buffer);
         if any(data~=data2)
             nbError(i)=nbError(i)+1;

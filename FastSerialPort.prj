@@ -12,7 +12,7 @@ Documentation is available in the GettingStarted file and by typing "doc FastSer
 
 It required dotNet and only work on Windows.</param.description>
     <param.screenshot>${PROJECT_ROOT}\image.jpeg</param.screenshot>
-    <param.version>1.0</param.version>
+    <param.version>1.03</param.version>
     <param.output>${PROJECT_ROOT}\FastSerialPort.mltbx</param.output>
     <param.products.name />
     <param.products.id />
@@ -47,7 +47,6 @@ It required dotNet and only work on Windows.</param.description>
     <param.additional.sw.mac.url />
     <param.additional.sw.linux.url />
     <unset>
-      <param.version />
       <param.output />
       <param.products.name />
       <param.products.id />

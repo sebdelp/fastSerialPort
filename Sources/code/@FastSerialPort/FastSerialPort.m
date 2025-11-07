@@ -8,7 +8,14 @@ classdef FastSerialPort < handle
         %   Users should normaly interfere with this value
         SerialPort
     end
-    properties (GetObservable, GetAccess=public, SetAccess=private)
+    properties(Access=private)
+        EventListenerDataReceived=[]
+        EventListenerErrorReceived=[]
+        EventListenerPinChanged=[]
+        
+    end
+        
+    properties (GetObservable,GetAccess=public, SetAccess=private)
         % Gets the state of the Carrier Detect line for the port.
         % true if the carrier is detected; otherwise, false.
         CDHolding logical
@@ -109,11 +116,50 @@ classdef FastSerialPort < handle
         % Should be a value greater than or equal to one.
         % -1 indicates no time out.
         WriteTimeout uint32 {mustBeValidTimeOut(WriteTimeout)}  = 500;
+        
+        % This callback is exectued each time data has been received through the port 
+        % Must have 2 arguments : DataReceivedCallback(source,event)
+        % source is the FastSerialPortObject 
+        DataReceivedCallback = []
+        
+        % This callback is called each time an error occurs
+        % Must have 2 arguments : DataReceivedCallback(source,event)
+        % source is the FastSerialPortObject 
+        ErrorReceivedCallback = []
+        
+        
+
+        % This callback is executed each time a non-data signal occurs on the Serial Port 
+        % Must have 2 arguments : DataReceivedCallback(source,event)
+        % source is the FastSerialPortObject 
+        PinChangedCallback = []
     end
 
-
+     
     methods
         function obj=FastSerialPort(NameValueArgs)
+            % Create a FastSerialPort object.
+            %
+            % s=FastSerialPort
+            % s=FastSerialPort(Name,Value,...)
+            % Name-Value arguments:
+            % + BaudRate (uint32), default 115200
+            % + DataBits (5,6,7,8), default 8
+            % + DiscardNull (logical), default false
+            % + DtrEnable (logical), default false: Setting this to true will force an Arduino to reboot when port is openned
+            % + Encoding ("ASCII"," UTF8","UTF32","Unicode"), default "ASCII"
+            % + Handshake ("RequestToSend"," RequestToSendXOnXOff","XOnXOff","None"), default "None"
+            % + NewLine (string), default \n
+            % + Parity ("Even","Mark","None","Odd","Space"), default "None"
+            % + ParityReplace (uint8), default 63: replacement character in case of parity fault
+            % + PortName (string), default "None": Name of the COM port, example "COM3"
+            % + ReadBufferSize (uint32), default 4096: size of the Read Buffer, must be strictly positive and lower than or equalt to 2147483647
+            % + ReadTimeout (int32), default 500. Unit Millisecond. Stricltly positive value or -1 for infinite timeout
+            % + ReceivedBytesThreshold (uint32), default 1
+            % + RtsEnable (logical), default false
+            % + StopBits ("One","OnePointFive","Two"), default "One"
+            % + WriteBufferSize (uint32), defaut 2048
+            % + WriteTimeout (uint32), defautl 500. Unit Millisecond. Stricltly positive value or -1 for infinite timeout
             arguments
                 NameValueArgs.BaudRate     uint32  {mustBePositive(NameValueArgs.BaudRate)}  = 115200;
                 NameValueArgs.DataBits     uint32  {mustBeGreaterThanOrEqual(NameValueArgs.DataBits,5),mustBeLessThanOrEqual(NameValueArgs.DataBits,8)}=8;
@@ -131,7 +177,7 @@ classdef FastSerialPort < handle
                 NameValueArgs.RtsEnable       logical = false;
                 NameValueArgs.StopBits        string   {mustBeMember(NameValueArgs.StopBits,["One","OnePointFive","Two"])} = "One";
                 NameValueArgs.WriteBufferSize uint32 {mustBeGreaterThanOrEqual(NameValueArgs.WriteBufferSize,1)} = 2048;
-                NameValueArgs.WriteTimeout    uint32 {mustBeValidTimeOut(NameValueArgs.WriteTimeout)} = 500;
+                NameValueArgs.WriteTimeout    int32 {mustBeValidTimeOut(NameValueArgs.WriteTimeout)} = 500;
             end
             NET.addAssembly('System');
             obj.SerialPort=System.IO.Ports.SerialPort;
@@ -154,7 +200,10 @@ classdef FastSerialPort < handle
             addlistener(obj, 'RtsEnable', 'PostSet', @(src,event) obj.updateSetSerialPort(obj,'RtsEnable',src,event));
             addlistener(obj, 'StopBits', 'PostSet', @(src,event) obj.updateStopBits(obj,src,event));
             addlistener(obj, 'WriteBufferSize', 'PostSet', @(src,event) obj.updateSetSerialPort(obj,'WriteBufferSize',src,event));
-
+            addlistener(obj, 'DataReceivedCallback', 'PostSet', @(src,event) obj.updateDataReceivedCallback(obj,'WriteBufferSize',src,event));
+            addlistener(obj, 'ErrorReceivedCallback', 'PostSet', @(src,event) obj.updateErrorReceivedCallback(obj,'WriteBufferSize',src,event));
+            addlistener(obj, 'PinChangedCallback', 'PostSet', @(src,event) obj.updatePinChangedCallback(obj,'WriteBufferSize',src,event));
+            
             % Add listener to update the values read on the SerialPort
             addlistener(obj, 'BytesToRead', 'PreGet', @(src,event) obj.updateGetSerialPort(obj,'BytesToRead',src,event));
             addlistener(obj, 'BytesToWrite', 'PreGet', @(src,event) obj.updateGetSerialPort(obj,'BytesToWrite',src,event));
@@ -178,33 +227,42 @@ classdef FastSerialPort < handle
         end
         function Close(obj)
             % Closes the port connection, sets the IsOpen property to false, and disposes of the internal Stream object
+            %
             % s.Close()
             obj.SerialPort.Close();
         end
         function DiscardInBuffer(obj)
             % Discards data from the serial driver's receive buffer.
+            %
             % s.DiscardInBuffer()
             obj.SerialPort.DiscardInBuffer();
         end
         function DiscardOutBuffer(obj) 
             % Discards data from the serial driver's transmit buffer.
+            %
             % s.DiscardOutBuffer()
             obj.SerialPort.DiscardOutBuffer();
         end
         function Dispose(obj,disposing)
             % Releases the unmanaged resources used by the SerialPort and optionally releases the managed resources.
+            %
             % s.Dispose(disposing)
             %   disposing (logical) : indicate if the managed resources needs to be released
             obj.SerialPort.Dispose(disposing);
         end
         function PortNames=GetPortNames(obj)
             % Gets an array of serial port names for the current computer.
+            % 
             % PortNames=s.GetPortNames()
             %   PortNames: an array of string
-            PortNames=string(obj.SerialPort.GetPortNames());
+            
+            % Unique is needed as the API may send several times the COM
+            % port when connection/deconection of the same device occurs
+            PortNames=unique(string(obj.SerialPort.GetPortNames()));
         end
         function Open(obj)
             % Opens a new serial port connection.
+            %
             % s.Open()
             % 
             % Requires that at least s.PortName has been set.
@@ -215,6 +273,7 @@ classdef FastSerialPort < handle
         end
         function buffer=CreateCharBuffer(obj,count)
             % Create a buffer that can be reused for different read
+            %
             % buffer=s.CreateCharBuffer(count)
             %  count (uint32) : buffer size
             %  buffer (dotNet Char[]) : buffer object  
@@ -226,6 +285,7 @@ classdef FastSerialPort < handle
         end
         function [data,nbRead]=ReadCharArray(obj,count,buffer)
             % Reads count bytes from the SerialPort input buffer and output them as char
+            %
             % [data,nbRead]=s.ReadCharArray(count)
             % [data,nbRead]=s.ReadCharArray(count,buffer)
             %
@@ -250,7 +310,7 @@ classdef FastSerialPort < handle
             % Reads all immediately available bytes, based on the encoding, in both the stream and the input buffer of the fastSerialPort object.
             % 
             % str=s.ReadExisting()
-            %   str (string) : s
+            %   str (string) : string containing all received char
             %
             % Returns a string with the contents of the stream and the input buffer of the SerialPort object.
             str=string(obj.SerialPort.ReadExisting());
@@ -325,10 +385,10 @@ classdef FastSerialPort < handle
             % Returns the contents of the input buffer up to the specified value.
             str=string(obj.SerialPort.ReadTo(val));
         end
-        function Write(obj,str)
+        function WriteString(obj,str)
             % Writes the specified string to the serial port.
             %
-            % s.Write(str)
+            % s.WriteString(str)
             %    str (string) : The string for output
             obj.SerialPort.Write(str);
         end
@@ -337,7 +397,7 @@ classdef FastSerialPort < handle
             %
             % s.WriteByte(data)
             %   data (uint8) : value to write
-            obj.SerialPort.Write(uint8(data),0,1);
+            obj.SerialPort.Write(data,0,1);
         end
         function WriteChar(obj,data)
             % Writes a single char to the serial port
@@ -347,34 +407,65 @@ classdef FastSerialPort < handle
             obj.SerialPort.Write(char(data),0,1);
         end
         
-        function WriteByteArray(obj,data,offset,count)
-            % Writes a specified number of bytes to the serial port using data from a buffer.
+        function WriteArray(obj,data,offset,count)
+            % Writes a specified number of bytes (char or uint8) to the serial port using data from a buffer.
             %
-            % s.WriteByteArray(data,offset,count)
+            % s.WriteArray(data,offset,count)
             %   data : The byte/char array that contains the data to write to the port.
             %   Offset (int32) : The zero-based byte offset in the buffer parameter at which to begin copying bytes to the port.
             %   Count (int32): The number of bytes to write.
+            if isstring(data)
+                % Only char array are supported
+                data=char(data);
+            end
             obj.SerialPort.Write(data,offset,count);
         end
         function WriteLine(obj,str)
             % Writes the specified string and the NewLine value to the output buffer.
-            
+            % 
+            % s.WriteLine(str)
+            %  str (string) : string to be writen
             obj.SerialPort.WriteLine(str);
         end
-        function WaitForData(obj, count, timeout)
-            % Wait until the specified amount of data is received in the
-            % buffer. 
+        function WaitForDataIn(obj, count, timeout)
+            % Wait until the specified amount of data is received in the reception buffer. 
+            % s.WaitForDataIn (count, timeout)
+            %   count   (uint32) : number of expected bytes
+            %   timeout (uint32), optional : maximum waiting time in milliseconds
+            % 
             % If a timeout value is passed, then the function exits once
             % the specified time is reached
-            % count:  number of byte 
-            % timeout (optional): max time to wait in milliseconds
             if nargin==2
-                timeout=inf;
-            end
-            start=tic;
-            while (obj.SerialPort.BytesToRead<count) && (toc(start)<timeout/1000)
+                % No timeout
+                while (obj.SerialPort.BytesToRead<count)
+                end
+            else
+                % Use timeout
+                start=tic;
+                while (obj.SerialPort.BytesToRead<count) && (toc(start)<timeout/1000)
+                end
             end
         end
+        function WaitForDataOut(obj, count, timeout)
+            % Wait until the number of byte in the emission buffer is less or equal to count, or that the allowed time is ellapsed
+            % s.WaitForDataOut (count, timeout)
+            %   count   (uint32) : number of max bytes in the emission buffer
+            %   timeout (uint32), optional : maximum waiting time in milliseconds
+            % 
+            % If a timeout value is passed, then the function exits once
+            % the specified time is reached
+            if nargin==2
+                % Do not use timeout
+                while (obj.SerialPort.BytesToRead>count)
+                end
+            else
+                % Use timeout
+                start=tic;
+                while (obj.SerialPort.BytesToRead>count) && (toc(start)<timeout/1000)
+                end
+            end
+        end
+        
         function delete(obj)
            % delete the object. Close the port if it is opened
             if obj.SerialPort.IsOpen()
@@ -382,9 +473,9 @@ classdef FastSerialPort < handle
             end
         end
     end
-    methods (Static)
+   
+    methods (Static, Access=private)
         function updateSetSerialPort(obj,field,varargin)
-            
             obj.SerialPort.(field)=obj.(field);
         end
         function updateBreakState(obj,varargin)
@@ -456,7 +547,83 @@ classdef FastSerialPort < handle
              % properties
              obj.(field)=obj.SerialPort.(field);
          end
+         function updateDataReceivedCallback(obj,varargin)
+            % Set the DataReceivedCallback event
+            if isempty(obj.DataReceivedCallback) 
+                % Empty callback, the user may want to delete any event
+                % listener
+                if ~isempty(obj.EventListenerDataReceived)
+                    % Remove event listener
+                    obj.EventListenerDataReceived.Enabled=false;
+                    delete(obj.EventListenerDataReceived);
+                    obj.EventListenerDataReceived=[];
+                end
+                return
+            end
+                
+            if ~isa(obj.DataReceivedCallback,'function_handle') 
+                obj.DataReceivedCallback=[];
+                error('FastSerialPort:DataReceivedCallback must be a function handle');
+            end
+            if nargin(obj.DataReceivedCallback)~=2
+                obj.DataReceivedCallback=[];
+                error('FastSerialPort:DataReceivedCallback needs at two arguments (src,event)');
+            end
+            % Every thing is fine
+            obj.EventListenerDataReceived=addlistener(obj.SerialPort,'DataReceived',@(src,event) obj.DataReceivedCallback(obj,event));
+         end      
+         function updateErrorReceivedCallback(obj,varargin)
+            % Set the ErrorReceivedCallback event
+            if isempty(obj.ErrorReceivedCallback) 
+                %  Empty callback, the user may want to delete any event
+                % listener
+                if ~isempty(obj.EventListenerErrorReceived)
+                    % Remove event listener
+                    delete(obj.EventListenerErrorReceived);
+                    obj.EventListenerErrorReceived=[];
+                end
+                return
+            end
+                
+            if ~isa(obj.ErrorReceivedCallback,'function_handle') 
+                obj.ErrorReceivedCallback=[];
+                error('FastSerialPort:ErrorReceivedCallback must be a function handle');
+            end
+            if nargin(obj.ErrorReceivedCallback)~=2
+                obj.ErrorReceivedCallback=[];
+                error('FastSerialPort:ErrorReceivedCallback needs at two arguments (src,event)');
+            end
+            % Every thing is fine
+            obj.ErrorReceivedCallback=addlistener(obj.SerialPort,'ErrorReceived',@(src,event) obj.ErrorReceivedCallback(obj,event));
+         end
          
+         function updatePinChangedCallback(obj,varargin)
+            % Set the PinChanged event
+            if isempty(obj.PinChangedCallback) 
+                %  Empty callback, the user may want to delete any event
+                % listener
+                if ~isempty(obj.EventListenerPinChanged)
+                    % Remove event listener
+                    delete(obj.EventListenerPinChanged);
+                    obj.EventListenerPinChanged=[];
+                end
+                return
+            end
+                
+            if ~isa(obj.PinChangedCallback,'function_handle') 
+                obj.PinChangedCallback=[];
+                error('FastSerialPort:PinChangedCallback must be a function handle');
+            end
+            if nargin(obj.PinChangedCallback)~=2
+                obj.PinChangedCallback=[];
+                error('FastSerialPort:PinChangedCallback needs at two arguments (src,event)');
+            end
+            % Every thing is fine
+            obj.EventListenerPinChanged=addlistener(obj.SerialPort,'PinChanged',@(src,event) obj.PinChangedCallback(obj,event));
+         end
+         
+         
+
     end
 end
 
